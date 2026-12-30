@@ -67,15 +67,29 @@ As described in [Chunking in HDF5](https://support.hdfgroup.org/documentation/hd
 
 ### How to determine chunk size
 
-The uncompressed chunk size is calculated by multiplying the chunk dimensions by the size of the data type. For example, a 3-dimensional chunk with dimension lengths 10x100x100 and a float64 data type (8 bytes) results in an uncompressed chunk size of 0.8 MB.
+To calculate the **uncompressed** chunk size of a dataset:
+
+1. **Count elements per chunk:** If the chunk has multiple dimensions, multiply all chunk dimension lengths together (for a 1-dimensional chunk, use the single chunk length).
+2. **Find bytes per element:** Divide the [data type](../glossary.qmd#data-type) bit width by 8 (for example, 8-bit = 1 byte, 16-bit = 2 bytes, 32-bit = 4 bytes, 64-bit = 8 bytes).
+3. **Calculate bytes per chunk:** Multiply the number of elements per chunk by the bytes per element.
+4. **Convert to KB or MB:** Divide by `1024` for KiB (commonly written KB) and by `1,048,576` (`1024 × 1024`) for MiB (commonly written MB), or by `1,000` and `1,000,000` for decimal KB/MB.
+
+For example, a 3-dimensional chunk with dimension lengths `10 × 100 × 100` and a `float64` data type (`64 bits / 8 = 8 bytes`) has:
+
+```text
+10 × 100 × 100 elements × 8 bytes/element = 800,000 bytes
+800,000 / 1,048,576 ≈ 0.76 MiB (781.25 KiB, or 0.8 MB decimal)
+```
 
 ::: {.callout-note}
 ### Uncompressed Chunk Size
 
-When designing chunk size, usually the size is for the _uncompressed_ chunk. This is because:
+Chunk size recommendations in this guide (such as 100 KB–16 MB) refer to the **uncompressed** chunk size, not the final compressed size on disk. This is because:
 
-1. **Data variability:** Because of data variability, you cannot deterministically know the size of each compressed chunk.
-2. **Memory considerations:** The uncompressed size determines how much memory must be available for reading and writing each chunk.
+1. **Unpredictable compression ratios:** Compression depends on data variability (entropy, smoothness, fill values) and the chosen filter, so it is generally not possible to know the exact compressed size of each chunk ahead of time—and different chunks in the same dataset often compress to different sizes.
+2. **Memory and cache considerations:** The uncompressed size determines how much memory HDF5 must allocate in RAM and in the HDF5 chunk cache when reading and writing each chunk.
+
+If your dataset compresses strongly (for example, 5:1 or higher), aim toward the larger end of the uncompressed range so that the compressed chunks fetched over HTTP remain large enough to avoid excessive request overhead.
 :::
 
 ### How to choose a chunk size
@@ -120,7 +134,7 @@ A best practice to help determine both chunk size and shape would be to specify 
 
 * [Unidata Blog: "Chunking Data: Choosing Shapes"](https://www.unidata.ucar.edu/blogs/developer/en/entry/chunking_data_choosing_shapes)
 * [HDF Support Site: "Chunking in HDF5"](https://support.hdfgroup.org/documentation/hdf5-docs/advanced_topics/chunking_in_hdf5.html)
-* The [dynamic_chunks](https://github.com/jbusecke/dynamic_chunks) module by [Julius Busecke](https://github.com/jbusecke) may help in determing a chunk shape based on a target size and dimension aspect ratio.
+* The [dynamic_chunks](https://github.com/jbusecke/dynamic_chunks) module by [Julius Busecke](https://github.com/jbusecke) may help in determining a chunk shape based on a target size and dimension aspect ratio.
 
 ## Compression
 
@@ -156,10 +170,10 @@ Please consider the following when preparing HDF/NetCDF data for use on the clou
 
 - [ ] The format supports consolidated metadata, chunking and compression (HDF5 and NetCDF-4 do, but HDF4 and NetCDF-3 do not).
 - [ ] Metadata has been consolidated (see also [how-to-check-for-consolidated-metadata](#how-to-check-for-consolidated-metadata)).
-- [ ] Chunk sizes that are not too big nor too small (100kb-16mb) (see also [how-to-check-chunk-size-and-shape](#how-to-check-chunk-size-and-shape)).
+- [ ] Uncompressed chunk sizes that are not too big nor too small (100 KB–16 MB; see [how to determine chunk size](#how-to-determine-chunk-size) and [how to check chunk size and shape](#how-to-check-chunk-size-and-shape)).
 - [ ] An appropriate compression algorithm has been applied.
 - [ ] Expected use cases for the data were considered when designing the chunk size and shape.
-- [ ] Data product usage documentation includes directions on how to read directly from cloud storage and how to use client libraries' to optimize access.
+- [ ] Data product usage documentation includes directions on how to read directly from cloud storage and how to use client libraries to optimize access.
 
 # How tos
 
@@ -239,13 +253,39 @@ DATASET "h_ph" {
   DATASPACE  SIMPLE { ( 15853996 ) / ( H5S_UNLIMITED ) } # simple (n-dimensional) dataspace, this is a 1-dimensional array of length 15,853,996
   STORAGE_LAYOUT {
       CHUNKED ( 10000 ) # Dataset is stored in chunks of 10,000 elements per chunk
-      SIZE 57067702 (1.111:1 COMPRESSION) # Compressed datasets compression ratio of 1.111 to 1 - only slightly compresed
+      SIZE 57067702 (1.111:1 COMPRESSION) # Total compressed dataset size and average compression ratio (1.111 to 1 - only slightly compressed)
   }
   FILTERS {
       COMPRESSION DEFLATE { LEVEL 6 } # Compressed with deflate algorithm with a compression level of 6
   }
   ...
 ```
+
+### Calculating uncompressed chunk size from `h5dump` output
+
+In `h5dump` output, the [HDF5 predefined datatype](https://support.hdfgroup.org/documentation/hdf5/latest/_h5_t__u_g.html) name encodes the bit width of each element (`F` = floating-point, `I` = signed integer, `U` = unsigned integer, and `LE`/`BE` = little-/big-endian byte order). Divide the bit width by 8 to get bytes per element, multiply by the product of the dimensions in `CHUNKED ( ... )`, and divide by `1024` (or `1024 × 1024`) to convert bytes to KiB/KB (or MiB/MB).
+
+**Example 1: 1-dimensional dataset (`h_ph` above)**
+
+- `DATATYPE H5T_IEEE_F32LE`: `32 bits / 8 = 4 bytes` per element.
+- `CHUNKED ( 10000 )`: `10,000` elements per chunk.
+- Uncompressed chunk size: `(10,000 × 4) = 40,000 bytes`, or `40,000 / 1024 ≈ 39.1 KiB` (~39 KB).
+
+Notice that `SIZE 57067702 (1.111:1 COMPRESSION)` reports the **total compressed size of the entire dataset** (~54.4 MiB, compared with `15,853,996 × 4 = 63,415,984 bytes` uncompressed), not the size of a single chunk. Dividing the uncompressed chunk size by the overall ratio (`40,000 / 1.111 ≈ 36,004 bytes`, or ~35.2 KiB) gives only an *average* compressed chunk size because individual chunks compress differently depending on their values. At ~39 KiB uncompressed, these chunks are below the 100 KB–16 MB target.
+
+**Example 2: 2-dimensional dataset**
+
+```text
+DATATYPE  H5T_STD_I8LE
+DATASPACE  SIMPLE { ( 17902, 29 ) / ( 17902, 29 ) }
+STORAGE_LAYOUT {
+   CHUNKED ( 2238, 8 )
+}
+```
+
+- `DATATYPE H5T_STD_I8LE`: `8 bits / 8 = 1 byte` per element.
+- `CHUNKED ( 2238, 8 )`: `2,238 × 8 = 17,904` elements per chunk.
+- Uncompressed chunk size: `(2,238 × 8 × 1) = 17,904 bytes`, or `17,904 / 1024 ≈ 17.5 KiB` (~17.5 KB), which is also below the recommended 100 KB–16 MB range.
 
 
 ## How to change the chunk size and shape

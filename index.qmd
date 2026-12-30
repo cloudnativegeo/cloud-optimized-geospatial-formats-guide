@@ -88,6 +88,7 @@ Most of the data formats covered in this guide have a Jupyter Notebook example t
 * [Kyle Barron](https://github.com/kylebarron)
 * [Zac Deziel](https://developmentseed.org/team/zac-deziel)
 * [Emmanuel Mathot](https://developmentseed.org/team/emmanuel-mathot)
+* [Junhao Chen](https://yisuanwang.github.io/)
 * [Overview Slide](./overview.qmd) credits: Vincent Sarago, Chris Holmes, Patrick Quinn, Matt Hanson, Ryan Abernathey
 
 ## Questions to Ask When Generating Cloud-Optimized Geospatial Data in Any Format
